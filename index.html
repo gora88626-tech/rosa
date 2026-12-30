@@ -44,16 +44,17 @@ window.addEventListener("error", (e) => {
 const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
 
-const COLS = 72;
-const ROWS = 48;
+// Увеличиваем разрешение сетки для высокой детализации
+const COLS = 120;
+const ROWS = 80;
 const WORD = "длятебя";
 const CYCLE_TIME = 15.0;
 
 const LAYERS = [
-  [5, 0.48, 0.55, 0.25, 0.35],
-  [7, 0.72, 0.85, 0.15, 0.55],
-  [9, 0.96, 1.15, 0.05, 0.75],
-  [11, 1.18, 1.42, -0.05, 0.95],
+  [6, 0.48, 0.55, 0.25, 0.35],
+  [9, 0.72, 0.85, 0.15, 0.55],
+  [12, 0.96, 1.15, 0.05, 0.75],
+  [15, 1.18, 1.42, -0.05, 0.95],
 ];
 
 let size = 600;
@@ -63,7 +64,7 @@ let cellH = size / ROWS;
 function resize() {
   const w = window.innerWidth || document.documentElement.clientWidth || 600;
   const h = window.innerHeight || document.documentElement.clientHeight || 600;
-  size = Math.max(280, Math.min(w, h, 900));
+  size = Math.max(300, Math.min(w, h, 1000));
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
 
   canvas.width = Math.floor(size * dpr);
@@ -77,7 +78,8 @@ function resize() {
 
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
-  const px = Math.max(8, Math.floor(cellH * 0.95));
+  // Делаем шрифт значительно меньше для плотности и детализации
+  const px = Math.max(6, Math.floor(cellH * 1.2));
   ctx.font = `bold ${px}px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`;
 }
 resize();
@@ -151,8 +153,8 @@ function project(p, yaw = 0, pitch = -0.52) {
   if (z < 0.2) return null;
   const scale = 1.65 / z;
   return [
-    Math.floor(COLS / 2 + p[0] * scale * (COLS * 0.46)),
-    Math.floor(ROWS / 2 + p[1] * scale * (ROWS * 0.46)),
+    Math.floor(COLS / 2 + p[0] * scale * (COLS * 0.44)),
+    Math.floor(ROWS / 2 + p[1] * scale * (ROWS * 0.44)),
     z,
   ];
 }
@@ -182,7 +184,8 @@ function frame(now) {
   if (cycleT < 10.6) {
     const zbuf = new Float32Array(COLS * ROWS).fill(1e9);
     const grid = new Array(COLS * ROWS).fill(null);
-    const du = 0.06, dv = 0.07;
+    // Еще более мелкий шаг для максимальной детализации лепестков
+    const du = 0.045, dv = 0.05;
 
     for (let layerIdx = 0; layerIdx < LAYERS.length; layerIdx++) {
       const k = LAYERS[layerIdx][0];
@@ -226,7 +229,7 @@ function frame(now) {
       for (let layerIdx = 0; layerIdx < LAYERS.length; layerIdx++) {
         const k = LAYERS[layerIdx][0];
         for (let i = 0; i < k; i++) {
-          for (let j = 0; j < 14; j++) {
+          for (let j = 0; j < 12; j++) {
             const u = 0.1 + Math.random() * 0.9;
             const v = Math.random();
             const p = petalPoint(layerIdx, i, u, v, bloom);
@@ -238,8 +241,8 @@ function frame(now) {
                   x: sx, y: sy,
                   ch: WORD[(sx + sy * 3) % WORD.length],
                   b: 0.5 + Math.random() * 0.5,
-                  vx: (Math.random() - 0.5) * 32,
-                  vy: -18 + Math.random() * 28,
+                  vx: (Math.random() - 0.5) * 35,
+                  vy: -20 + Math.random() * 30,
                   phase: Math.random() * Math.PI * 2,
                   life: 1.0,
                 });
