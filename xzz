@@ -1,0 +1,253 @@
+import math
+import random
+import sys
+import pygame
+
+# Настройки окна и сетки символов
+WIDTH, HEIGHT = 900, 900
+COLS, ROWS = 78, 52
+FPS = 60
+
+WORD = "длятебя"
+CYCLE_TIME = 15.0  # длительность одного цикла анимации (сек)
+
+# Слои лепестков: (кол-во лепестков, радиус, угол раскрытия, высота, наклон)
+LAYERS = [
+    (5, 0.48, 0.55, 0.25, 0.35),
+    (7, 0.72, 0.85, 0.15, 0.55),
+    (9, 0.96, 1.15, 0.05, 0.75),
+    (11, 1.18, 1.42, -0.05, 0.95),
+]
+
+
+def clamp(v, lo=0.0, hi=1.0):
+  return max(lo, min(hi, v))
+
+
+def ease(t):
+  t = clamp(t)
+  return 1.0 - (1.0 - t) ** 3
+
+
+def normalize(v):
+  l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2)
+  if l < 1e-8:
+    return (0.0, 0.0, 1.0)
+  return (v[0] / l, v[1] / l, v[2] / l)
+
+
+def dot(a, b):
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def cross(a, b):
+  return (
+      a[1] * b[2] - a[2] * b[1],
+      a[2] * b[0] - a[0] * b[2],
+      a[0] * b[1] - a[1] * b[0],
+  )
+
+
+def rotate_y(p, angle):
+  c, s = math.cos(angle), math.sin(angle)
+  return (p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c)
+
+
+def rotate_x(p, angle):
+  c, s = math.cos(angle), math.sin(angle)
+  return (p[0], p[1] * c - p[2] * s, p[1] * s + p[2] * c)
+
+
+LIGHT = normalize((-0.45, -0.70, 0.55))
+
+
+def shade(normal):
+  d = max(0.0, dot(normalize(normal), LIGHT))
+  return 0.18 + 0.82 * (d**1.15)
+
+
+def color_from_brightness(b, alpha=1.0):
+  """Розово-малиновый градиент с яркими белёсыми бликами."""
+  b = clamp(b)
+  if b < 0.55:
+    t = b / 0.55
+    r = int(45 + 175 * t)
+    g = int(6 + 38 * t)
+    bl = int(28 + 85 * t)
+  else:
+    t = (b - 0.55) / 0.45
+    r = int(220 + 35 * t)
+    g = int(44 + 195 * t)
+    bl = int(113 + 130 * t)
+  return (int(r * alpha), int(g * alpha), int(bl * alpha))
+
+
+def petal_point(layer_idx, i, u, v, bloom):
+  """Возвращает 3D-точку и нормаль на поверхности лепестка."""
+  k, base_r, open_ang, base_z, tilt = LAYERS[layer_idx]
+  phi = (2.0 * math.pi * i) / k + layer_idx * 0.42
+
+  # Форма лепестка: сужается у основания и закругляется к краю
+  width = math.sin(u * math.pi) * (0.36 + 0.14 * layer_idx)
+  side = (v - 0.5) * 2.0 * width
+
+  # Раскрытие лепестка во времени
+  ang = open_ang * (0.35 + 0.65 * bloom)
+  r = base_r * (0.35 + 0.65 * bloom) * (0.18 + 0.82 * u)
+  curl = -0.18 * (u**2) * (1.0 - 0.4 * bloom) + 0.14 * (
+      (v - 0.5) * 2.0
+  ) ** 2 * math.sin(u * math.pi)
+
+  along = r * math.sin(ang) + curl
+  z = base_z - r * math.cos(ang) * tilt + 0.22 * math.sin(u * math.pi)
+
+  # Локальные координаты -> поворот вокруг оси Z
+  cp, sp = math.cos(phi), math.sin(phi)
+  x = along * cp - side * sp
+  y = along * sp + side * cp
+  return (x, y, z)
+
+
+def project(p, yaw=0.0, pitch=-0.52):
+  p = rotate_y(p, yaw)
+  p = rotate_x(p, pitch)
+  dist = 3.2
+  z = p[2] + dist
+  if z < 0.2:
+    return None
+  scale = 1.65 / z
+  sx = int(COLS / 2 + p[0] * scale * (COLS * 0.46))
+  sy = int(ROWS / 2 + p[1] * scale * (ROWS * 0.46))
+  return sx, sy, z
+
+
+class Particle:
+
+  def __init__(self, x, y, ch, brightness):
+    self.x = float(x)
+    self.y = float(y)
+    self.ch = ch
+    self.brightness = brightness
+    self.vx = random.uniform(-16.0, 16.0)
+    self.vy = random.uniform(-18.0, 10.0)
+    self.phase = random.uniform(0.0, math.pi * 2)
+    self.life = 1.0
+
+  def update(self, dt, t):
+    self.x += self.vx * dt + math.sin(t * 3.0 + self.phase) * 4.0 * dt
+    self.y += self.vy * dt
+    self.vy += 4.5 * dt
+    self.life = max(0.0, self.life - dt / 2.2)
+
+
+def main():
+  pygame.init()
+  screen = pygame.display.set_mode((WIDTH, HEIGHT))
+  pygame.display.set_caption("bloom.py")
+  clock = pygame.time.Clock()
+
+  cell_w = WIDTH / COLS
+  cell_h = HEIGHT / ROWS
+  font = pygame.font.SysFont("consolas,dejavusansmono,monospace", 15, bold=True)
+
+  t = 0.0
+  particles = []
+  exploded = False
+
+  running = True
+  while running:
+    dt = clock.tick(FPS) / 1000.0
+    t += dt
+
+    for event in pygame.event.get():
+      if event.type == pygame.QUIT:
+        running = False
+      elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+        running = False
+
+    cycle_t = t % CYCLE_TIME
+    if cycle_t < 0.1 and exploded:
+      exploded = False
+      particles.clear()
+
+    screen.fill((0, 0, 0))
+
+    # Фаза распускания и вращения
+    bloom = ease((cycle_t - 0.5) / 4.2)
+    yaw = cycle_t * 0.45
+
+    if cycle_t < 10.6:
+      zbuf = [[1e9] * COLS for _ in range(ROWS)]
+      grid = [[None] * COLS for _ in range(ROWS)]
+
+      du = 0.055
+      dv = 0.065
+
+      for layer_idx in range(len(LAYERS)):
+        k = LAYERS[layer_idx][0]
+        for i in range(k):
+          u = 0.05
+          while u <= 1.0:
+            v = 0.0
+            while v <= 1.0:
+              p = petal_point(layer_idx, i, u, v, bloom)
+              pu = petal_point(layer_idx, i, min(1.0, u + du), v, bloom)
+              pv = petal_point(layer_idx, i, u, min(1.0, v + dv), bloom)
+
+              tu = (pu[0] - p[0], pu[1] - p[1], pu[2] - p[2])
+              tv = (pv[0] - p[0], pv[1] - p[1], pv[2] - p[2])
+              n = cross(tu, tv)
+              n = rotate_y(n, yaw)
+
+              proj = project(p, yaw=yaw)
+              if proj is not None:
+                sx, sy, depth = proj
+                if 0 <= sx < COLS and 0 <= sy < ROWS and depth < zbuf[sy][sx]:
+                  zbuf[sy][sx] = depth
+                  ch = WORD[(sx + sy * 3) % len(WORD)]
+                  grid[sy][sx] = (ch, shade(n))
+              v += dv
+            u += du
+
+      for y in range(ROWS):
+        for x in range(COLS):
+          cell = grid[y][x]
+          if cell is not None:
+            ch, b = cell
+            surf = font.render(ch, True, color_from_brightness(b))
+            screen.blit(surf, (int(x * cell_w), int(y * cell_h)))
+    else:
+      # Взрыв розы в частицы в конце цикла
+      if not exploded:
+        exploded = True
+        for layer_idx in range(len(LAYERS)):
+          k = LAYERS[layer_idx][0]
+          for i in range(k):
+            for _ in range(18):
+              u = random.uniform(0.1, 1.0)
+              v = random.uniform(0.0, 1.0)
+              p = petal_point(layer_idx, i, u, v, bloom)
+              proj = project(p, yaw=yaw)
+              if proj is not None:
+                sx, sy, _ = proj
+                if 0 <= sx < COLS and 0 <= sy < ROWS:
+                  ch = WORD[(sx + sy * 3) % len(WORD)]
+                  particles.append(
+                      Particle(sx, sy, ch, random.uniform(0.5, 1.0))
+                  )
+
+      for p in particles:
+        p.update(dt, t)
+        if p.life > 0.01:
+          col = color_from_brightness(p.brightness, alpha=p.life)
+          surf = font.render(p.ch, True, col)
+          screen.blit(surf, (int(p.x * cell_w), int(p.y * cell_h)))
+
+    pygame.display.flip()
+
+  pygame.quit()
+  sys.exit()
+
+
+if __name__ == "__main__":
+  main()
